@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.2.0 — 2026-05-20 (proposed)
+
+Second holistic QA pass against the real lemlist MCP. The 1.1.0 chain held end-to-end — approval gate, DRAFT enforcement, snake→camel mapping, `excludes` baseline, the documented `status: "running"` lie on create and the accurate `campaignStatus: "draft"` on step adds all reproduced cleanly. Five gaps surfaced.
+
+### Gaps to close
+
+- **Sender attachment is invisible in the dryrun.** Prerequisite is documented in the standalone install README (added in 1.1.0) but the orchestrator's `mcp_call_plan` and dryrun summary do not surface it. Users who approve and push will hit `validate_campaign_readiness` with `has_errors: ["No senders configured on this campaign."]` and learn about the gap too late. Fix: add an explicit `25d.5` step to the dryrun's `mcp_call_plan` describing sender attachment as a required manual UI action (the MCP transport does not expose `set_campaign_senders` reliably), and add a top-line `post_push_manual_steps[]` array to the dryrun JSON so the user sees the requirement at approval time, not after the push.
+- **Industry filter leaks non-SaaS companies.** `currentCompanySubIndustry` has no clean "B2B SaaS" bucket; closest values are `Software Development` and `Technology, Information and Internet`. The latter contains marketplace and consumer-internet companies, so an ICP that says "B2B SaaS" still surfaces non-SaaS leads. Fix: when the user's ICP says "B2B SaaS", the orchestrator should layer a `keywordInCompany` filter with `["B2B", "SaaS", "B2B software"]` (or equivalent) on top of the subindustry filter to tighten. Document the recommended layering in stage 11a.
+- **No dedup by company name.** Spec dedupes `lemleads_search` results by `linkedin_url` and `email` but not by `current_exp_company_name`. For founder/CEO targeting (one decision-maker per company), this lets multiple leads from the same company through. Fix: add a `dedupe_by_company` knob to the orchestrator, defaulted ON for `seniority_tier: VP+` personas and OFF for IC. Surface dropped leads in the dryrun as `deduped_leads[]` so the user can override.
+- **Headcount bucket mismatch is buried.** When the ICP says a custom range and the registry only has bucketed values, the orchestrator silently picks the closest bucket and loses the boundary portion. Fix: promote this from `filter_caveats[]` (buried) to a top-line `coverage_warnings[]` array in the dryrun summary, with the lost-range quantified in plain prose.
+- **gtm-action-thinker output stays advisory by default.** Spec correctly leaves the rewrite decision to the user. The QA run surfaced that the `currentCompanyLastFundingRoundAt: "Less than 1 month"` bucket is inbound-saturated and reply rates would be LOWER, not higher. Fix: add an optional `gtm_thinker_autoapply: true` flag to the skill input — when set, the orchestrator applies the strongest critique (e.g., drops the saturated funding bucket) and surfaces what was changed in the dryrun for review, instead of just printing the critique.
+
+### Locked-in behaviors (do not change)
+
+- Approval gate refuses everything except the literal `approve`. Spec defined `yes` / `go` / `confirm` / `ok` as refusals; only `approve` triggers the push chain.
+- `excludes` baseline on `lemleads_search` kept the sandbox-size payload inside context budget.
+- snake_case → camelCase field mapping at `add_lead_to_campaign` time produced full success rate on the QA batch.
+- DRAFT state held across the whole chain; `set_campaign_state` was never called with `start`.
+- Both known-bad MCP behaviors (`status: "running"` lie on create, accurate `campaignStatus: "draft"` on step adds) reproduced exactly as documented in 1.1.0 — spec language is correct, keep it verbatim.
+
+### Verified live
+
+- Sandbox campaign created against the real lemlist MCP on 2026-05-20.
+- Final state: DRAFT (verified via `add_sequence_step` campaignStatus on 25b and 25c).
+- 5 leads added, 5/5 with email (`email_coverage_percent: 100`), 0 failed, 0 retries needed.
+- Zero enrichment credits spent. Sourcing cost: 5 credits.
+- Orchestrator never called `set_campaign_state` with action `start`.
+- `validate_campaign_readiness` returned `has_errors` on missing sender, as expected (gap 1 above).
+
 ## 1.1.0 — 2026-05-20
 
 Runtime correctness pass. Original 1.0.0 was committed without any live testing and contained MCP tool references that don't exist on the real lemlist server. This release fixes 17 bugs across the orchestrator, the README, the standalone install path, and adds QA scaffolding. Verified end-to-end against the real lemlist MCP on 2026-05-19.
